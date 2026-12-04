@@ -24,11 +24,11 @@ jobs:
           git lfs install --local
           git lfs fetch --include="release/**,assets/**,scripts/**,source/**" https://projects.blender.org/blender/blender.git
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git lfs checkout
+          git lfs checkout "release/**" "assets/**" "scripts/**" "source/**"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git clone --depth=1 https://projects.blender.org/blender/lib-windows_x64.git lib/windows_x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $expected = (git ls-tree HEAD lib/windows_x64).Split()[2]
+          $expected = git rev-parse HEAD:lib/windows_x64
           if ((git -C lib/windows_x64 rev-parse HEAD) -ne $expected) {
             git -C lib/windows_x64 fetch --depth=1 origin $expected
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -58,6 +58,8 @@ jobs:
           Get-Content windows-smoke.log, windows-smoke.err
           if ($process.ExitCode -ne 0) { exit $process.ExitCode }
           if (-not (Select-String -Quiet -Path windows-smoke.log -Pattern "Verified the Moldova theme")) { exit 1 }
+      - name: Check the embedded splash
+        run: python -c "import mmap, os, pathlib; art = pathlib.Path('release/datafiles/splash_moldova.png').read_bytes(); f = open(pathlib.Path(os.environ['RUNNER_TEMP']) / 'blender-moldova/blender.exe', 'rb'); assert mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ).find(art) >= 0"
       - name: Archive the portable build
         run: tar.exe -a -cf blender-moldova-windows-x64.zip -C "${{ runner.temp }}" blender-moldova
       - uses: actions/upload-artifact@v4
