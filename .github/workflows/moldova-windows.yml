@@ -1,0 +1,68 @@
+name: Blender Moldova Windows x64
+
+on:
+  push:
+    branches: [codex/moldova-windows-x64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 190
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get Blender assets and Windows libraries
+        run: |
+          git lfs install --local
+          git lfs fetch --include="release/**,assets/**,scripts/**,source/**" https://projects.blender.org/blender/blender.git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git lfs checkout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git clone --depth=1 https://projects.blender.org/blender/lib-windows_x64.git lib/windows_x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $expected = (git ls-tree HEAD lib/windows_x64).Split()[2]
+          if ((git -C lib/windows_x64 rev-parse HEAD) -ne $expected) {
+            git -C lib/windows_x64 fetch --depth=1 origin $expected
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C lib/windows_x64 checkout --detach $expected
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Compile and install
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C build_files/cmake/config/blender_lite.cmake -DWITH_UNITY_BUILD=ON -DCMAKE_INSTALL_PREFIX="${{ runner.temp }}/blender-moldova"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --install build --config Release
+      - name: Verify Blender starts and loads the theme
+        run: |
+          $smokeTest = @'
+          import bpy
+          color = tuple(round(c * 255) for c in bpy.context.preferences.themes[0].view_3d.object_active)
+          assert color == (255, 198, 93), color
+          assert bpy.context.scene.objects.get("Cube")
+          print("Verified the Moldova theme and factory startup on Windows")
+          '@
+          $script = Join-Path $env:RUNNER_TEMP "smoke.py"
+          Set-Content -Path $script -Value $smokeTest -Encoding Ascii
+          $blender = Join-Path $env:RUNNER_TEMP "blender-moldova/blender.exe"
+          $process = Start-Process -FilePath $blender -ArgumentList @('--background', '--factory-startup', '--python-exit-code', '1', '--python', ('"' + $script + '"')) -RedirectStandardOutput windows-smoke.log -RedirectStandardError windows-smoke.err -NoNewWindow -PassThru -Wait
+          Get-Content windows-smoke.log, windows-smoke.err
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (-not (Select-String -Quiet -Path windows-smoke.log -Pattern "Verified the Moldova theme")) { exit 1 }
+      - name: Archive the portable build
+        run: tar.exe -a -cf blender-moldova-windows-x64.zip -C "${{ runner.temp }}" blender-moldova
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blender-moldova-windows-x64
+          path: blender-moldova-windows-x64.zip
+          compression-level: 0
+          if-no-files-found: error
